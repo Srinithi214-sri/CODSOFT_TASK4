@@ -6,6 +6,15 @@ movies = pd.read_csv("data/movies.csv")
 
 # Load ratings dataset
 ratings = pd.read_csv("data/ratings.csv")
+# Store genres for displaying in the app
+movies["genres_display"] = movies["genres"].str.replace(
+    "|", ", ", regex=False
+)
+
+# Calculate average rating for each movie
+average_ratings = ratings.groupby("movieId")["rating"].mean()
+
+movies["avg_rating"] = movies["movieId"].map(average_ratings)
 
 # Display dataset information
 # print("MOVIES DATASET")

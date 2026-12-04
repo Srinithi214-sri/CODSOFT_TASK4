@@ -2,7 +2,7 @@
 import re
 import requests
 import streamlit as st
-
+from difflib import SequenceMatcher
 
 TMDB_IMAGE_URL = "https://image.tmdb.org/t/p/w500"
 TMDB_SEARCH_URL = "https://api.themoviedb.org/3/search/movie"
@@ -11,15 +11,12 @@ TMDB_SEARCH_URL = "https://api.themoviedb.org/3/search/movie"
 @st.cache_data(ttl=86400)
 def get_movie_poster(movie_title):
 
-    api_key = st.secrets.get("TMDB_API_KEY")
-
-    if not api_key:
+    try:
+        api_key = st.secrets["TMDB_API_KEY"]
+    except Exception:
         return None
 
-    # Extract the release year from the movie title
     year_match = re.search(r"\((\d{4})\)", movie_title)
-
-    # Remove the year from the search title
     clean_title = re.sub(r"\s*\(\d{4}\)", "", movie_title).strip()
 
     params = {
@@ -36,20 +33,46 @@ def get_movie_poster(movie_title):
             params=params,
             timeout=10
         )
-
         response.raise_for_status()
 
         results = response.json().get("results", [])
 
-        if not results:
-            return None
+        # Retry without year if no results
+        if not results and year_match:
+            params.pop("primary_release_year")
+            response = requests.get(
+                TMDB_SEARCH_URL,
+                params=params,
+                timeout=10
+            )
+            response.raise_for_status()
+            results = response.json().get("results", [])
 
-        poster_path = results[0].get("poster_path")
+        # Find the closest matching title with a poster
+        best_match = None
+        best_score = 0
 
-        if poster_path:
-            return TMDB_IMAGE_URL + poster_path
+        for movie in results:
+            title = movie.get("title", "")
+            poster = movie.get("poster_path")
 
-        return None
+            if not poster:
+                continue
+
+            score = SequenceMatcher(
+                None,
+                clean_title.lower(),
+                title.lower()
+            ).ratio()
+
+            if score > best_score:
+                best_score = score
+                best_match = poster
+
+        if best_match and best_score >= 0.65:
+            return TMDB_IMAGE_URL + best_match
 
     except requests.RequestException:
         return None
+
+    return None

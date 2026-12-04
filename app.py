@@ -5,7 +5,7 @@ import base64
 import mimetypes
 from concurrent.futures import ThreadPoolExecutor
 
-import requests
+import pandas as pd
 import streamlit as st
 from poster_service import get_movie_poster
 from recommender import movies, recommend_movie
@@ -53,29 +53,15 @@ BACKGROUND = get_background_css()
 
 
 # --------------------------------
-# Helpers: movie posters (TMDB)
+# Helper: movie title and release year
 # --------------------------------
 
-def get_tmdb_key():
-    try:
-        key = st.secrets.get("TMDB_API_KEY")
-        if key:
-            return key
-    except Exception:
-        pass
-    return os.environ.get("TMDB_API_KEY", "")
-
-
 def split_title(movie_title):
-    """
-    'Matrix, The (1999)' -> ('The Matrix', '1999')
-    Works with MovieLens style titles.
-    """
+    """Split a MovieLens title into its name and release year."""
     year_match = re.search(r"\((\d{4})\)\s*$", movie_title)
     year = year_match.group(1) if year_match else None
 
     name = re.sub(r"\s*\(\d{4}\)\s*$", "", movie_title).strip()
-    # remove alternate titles like "(Les Misérables)"
     name = re.sub(r"\s*\(.*?\)", "", name).strip()
 
     article = re.match(r"^(.*), (The|A|An)$", name)
@@ -83,44 +69,6 @@ def split_title(movie_title):
         name = f"{article.group(2)} {article.group(1)}"
 
     return name, year
-
-
-@st.cache_data(show_spinner=False, ttl=60 * 60 * 24)
-def fetch_poster(movie_title, api_key):
-    """Returns a poster URL or None."""
-    if not api_key:
-        return None
-
-    name, year = split_title(movie_title)
-    params = {"api_key": api_key, "query": name}
-    if year:
-        params["year"] = year
-
-    try:
-        r = requests.get(
-            "https://api.themoviedb.org/3/search/movie",
-            params=params,
-            timeout=6
-        )
-        results = r.json().get("results", [])
-
-        # retry without year if nothing found
-        if not results and year:
-            params.pop("year")
-            r = requests.get(
-                "https://api.themoviedb.org/3/search/movie",
-                params=params,
-                timeout=6
-            )
-            results = r.json().get("results", [])
-
-        for item in results:
-            if item.get("poster_path"):
-                return f"https://image.tmdb.org/t/p/w500{item['poster_path']}"
-    except Exception:
-        pass
-
-    return None
 
 
 # --------------------------------
@@ -431,21 +379,20 @@ if st.button("✨ Find My Next Watch", use_container_width=True):
 
     else:
         with st.spinner("🎬 Searching for movies you'll love..."):
+            # Keep the result limited to exactly 10 recommendations maximum.
             recommendations = recommend_movie(
                 selected_movie,
                 num_recommendations=10
-            )
+            )[:10]
 
-            # fetch all posters in parallel
-            api_key = get_tmdb_key()
             titles = [title for title, _ in recommendations]
+
+            # Fetch posters concurrently to reduce waiting time.
             with ThreadPoolExecutor(max_workers=10) as pool:
-                posters = list(pool.map(
-                    lambda t: fetch_poster(t, api_key), titles
-                ))
+                poster_urls = list(pool.map(get_movie_poster, titles))
 
         st.session_state["recommendations"] = recommendations
-        st.session_state["posters"] = dict(zip(titles, posters))
+        st.session_state["posters"] = dict(zip(titles, poster_urls))
         st.session_state["selected_movie"] = selected_movie
 
 
@@ -457,94 +404,66 @@ if "recommendations" in st.session_state:
 
     st.markdown("---")
 
+    selected_title = html.escape(st.session_state["selected_movie"])
     st.markdown(
-        f'<div class="section-title">🍿 Movies Similar to '
-        f'{html.escape(st.session_state["selected_movie"])}</div>',
+        f'<div class="section-title">🍿 Movies Similar to {selected_title}</div>',
         unsafe_allow_html=True
     )
 
-    recommendations = st.session_state["recommendations"]
+    recommendations = st.session_state["recommendations"][:10]
     posters = st.session_state.get("posters", {})
 
     if not recommendations:
         st.info("No recommendations found.")
 
     else:
-        if not get_tmdb_key():
-            st.caption(
-                "Add your free TMDB API key (TMDB_API_KEY) to show movie posters."
-            )
-
-        # Five cards per row
+        # Display five movie cards per row.
         for row_start in range(0, len(recommendations), 5):
-
             row_movies = recommendations[row_start:row_start + 5]
             columns = st.columns(5)
 
-            for i, (col, (movie_title, _score)) in enumerate(zip(columns, row_movies)):
+            for col, (movie_title, score) in zip(columns, row_movies):
+                movie_rows = movies.loc[movies["title"] == movie_title]
 
+                if movie_rows.empty:
+                    continue
+
+                movie = movie_rows.iloc[0]
                 name, year = split_title(movie_title)
-                safe_name = html.escape(name)
                 poster_url = posters.get(movie_title)
-                delay = (row_start + i + 1) * 0.12  # staggered entrance
 
-                if poster_url:
-                    poster_html = (
-                        f'<img src="{html.escape(poster_url)}" '
-                        f'alt="{safe_name}" loading="lazy">'
-                    )
+                safe_name = html.escape(name)
+                genres = html.escape(str(movie.get("genres_display", "Not available")))
+
+                average_rating = movie.get("avg_rating")
+                if average_rating is not None and not pd.isna(average_rating):
+                    rating_text = f"⭐ {float(average_rating):.1f}/5"
                 else:
-                    poster_html = (
-                        f'<div class="no-poster">🎬<span>{safe_name}</span></div>'
-                    )
+                    rating_text = "Not rated"
 
                 with col:
-                    poster_url = get_movie_poster(movie_title)
+                    if poster_url:
+                        st.image(poster_url, use_container_width=True)
+                    else:
+                        st.markdown(
+                            '<div class="no-poster">🎬<span>Poster unavailable</span></div>',
+                            unsafe_allow_html=True
+                        )
 
-        if poster_url:
-            st.image(poster_url, use_container_width=True)
-        else:
-            st.markdown(
-                """
-                <div style="
-                    height: 250px;
-                    background: #24183D;
-                    border-radius: 10px;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    font-size: 55px;
-                ">
-                    🎬
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-
-        # Extract movie release year
-        import re
-
-        year_match = re.search(
-            r"\((\d{4})\)",
-            movie_title
-        )
-
-        year = year_match.group(1) if year_match else "N/A"
-
-        # Display movie details
-        st.markdown(
-            f"""
-            <div class="movie-card">
-                <div class="movie-title">{movie_title}</div>
-                <div class="movie-info">Release: {year}</div>
-                <div class="movie-info">
-                    Similarity: {score:.2f}
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
+                    st.markdown(
+                        f"""
+                        <div class="movie-card">
+                          <div class="card-body">
+                            <div class="movie-title">{safe_name}</div>
+                            <div class="movie-info">Release: {year or "N/A"}</div>
+                            <div class="movie-info">Genres: {genres}</div>
+                            <div class="movie-info">Rating: {rating_text}</div>
+                            
+                          </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
 
 
 # --------------------------------
