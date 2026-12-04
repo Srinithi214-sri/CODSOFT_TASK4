@@ -65,33 +65,29 @@ cosine_sim=cosine_similarity(tfidf_matrix)
 # print("\nSimilarity between first two movies:")
 # print(cosine_sim[0][1])
 
-
-# Movie recommendation function
-
 def recommend_movie(movie_title, num_recommendations=5):
-
-    # Find the movie index
+   
     movie_index = movies[movies["title"] == movie_title].index[0]
-
-    # Get similarity scores
+  
     similarity_scores = list(enumerate(cosine_sim[movie_index]))
-
-    # Sort movies by similarity score
+  
     similarity_scores = sorted(
         similarity_scores,
         key=lambda x: x[1],
         reverse=True
     )
-
-    # Get top recommended movies
+   
     top_movies = similarity_scores[1:num_recommendations + 1]
-
-    # Display recommended movies
+    
     print(f"\nMovies recommended for: {movie_title}")
 
-    for index, score in top_movies:
-        print(movies.iloc[index]["title"], "-", round(score, 3))
+    recommendations = []
 
+    for index, score in top_movies:
+        title = movies.iloc[index]["title"]
+        recommendations.append((title, score))
+
+    return recommendations
 # Test recommendation system
 if __name__ == "__main__":
     recommend_movie("Toy Story (1995)")
