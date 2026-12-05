@@ -344,7 +344,7 @@ st.markdown("""
 <div class="hero">
     <h1>Discover Your Next <span>Favourite Movie.</span></h1>
     <p>Every great movie leads to another.</p>
-    <p>Choose a movie you love. We'll find 10 movies worth watching next.</p>
+    <p>Choose a movie you love. We'll find movies worth watching next.</p>
 </div>
 """, unsafe_allow_html=True)
 
